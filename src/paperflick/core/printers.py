@@ -227,6 +227,147 @@ def delete_spooler_job(printer: str | None, job_id: int) -> bool:
         return False
 
 
+@dataclass(frozen=True, slots=True)
+class SpoolerCleared:
+    """How many Spooler jobs were cancelled for one printer."""
+
+    deleted: int
+    failed: int
+
+    def __post_init__(self) -> None:
+        if self.deleted < 0 or self.failed < 0:
+            raise ValueError("clear counts must be non-negative")
+
+
+@dataclass(frozen=True, slots=True)
+class SpoolerClearFailed:
+    """The printer queue could not be listed or targeted."""
+
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not self.reason.strip():
+            raise ValueError("SpoolerClearFailed requires a reason")
+
+
+def clear_spooler_jobs(
+    printer: str | None,
+    *,
+    list_jobs: Callable[[str | None], tuple[SpoolerJob, ...] | ProbeFailed] | None = None,
+    delete_job: Callable[[str | None, int], bool] | None = None,
+    purge_printer: Callable[[str | None], bool] | None = None,
+) -> SpoolerCleared | SpoolerClearFailed:
+    """Cancel every job on ``printer``. Does not restart the Spooler service.
+
+    Tries per-job cancel/delete, then a printer purge. Remaining jobs count as
+    failed. ``printer`` None / blank uses the Windows default printer name.
+    """
+    reader = list_jobs if list_jobs is not None else list_spooler_jobs
+    remover = delete_job if delete_job is not None else _cancel_and_delete_job
+    purger = purge_printer if purge_printer is not None else purge_spooler_printer
+    observed = reader(printer)
+    if isinstance(observed, ProbeFailed):
+        return SpoolerClearFailed(observed.reason)
+    if not observed:
+        return SpoolerCleared(deleted=0, failed=0)
+    attempted = len(observed)
+    for job in observed:
+        remover(printer, job.job_id)
+    purger(printer)
+    leftover = reader(printer)
+    if isinstance(leftover, ProbeFailed):
+        return SpoolerClearFailed(leftover.reason)
+    failed = len(leftover)
+    deleted = max(0, attempted - failed)
+    return SpoolerCleared(deleted=deleted, failed=failed)
+
+
+def format_spooler_clear_status(result: SpoolerCleared | SpoolerClearFailed) -> str:
+    """Status-line copy for a clear-queue attempt."""
+    if isinstance(result, SpoolerClearFailed):
+        return f"清空打印队列失败：{result.reason}"
+    if result.deleted == 0 and result.failed == 0:
+        return "打印队列已为空"
+    if result.failed == 0:
+        return f"已清空打印队列：取消 {result.deleted} 个作业"
+    if result.deleted == 0:
+        return (
+            f"清空打印队列失败：仍有 {result.failed} 个作业"
+            "（可试「重启打印池」）"
+        )
+    return (
+        f"已取消 {result.deleted} 个作业，仍有 {result.failed} 个"
+        "（可试「重启打印池」）"
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SpoolerRestarted:
+    """The Windows Print Spooler service was restarted."""
+
+
+@dataclass(frozen=True, slots=True)
+class SpoolerRestartFailed:
+    """The Spooler service could not be restarted."""
+
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not self.reason.strip():
+            raise ValueError("SpoolerRestartFailed requires a reason")
+
+
+def restart_print_spooler(
+    *,
+    restart: Callable[[], None] | None = None,
+) -> SpoolerRestarted | SpoolerRestartFailed:
+    """Restart the Windows Print Spooler. Cancels jobs on every local printer."""
+    runner = restart if restart is not None else _win32_restart_spooler
+    try:
+        runner()
+    except Exception as exc:
+        detail = " ".join(str(exc).split())[:120]
+        if detail:
+            return SpoolerRestartFailed(f"无法重启打印池：{detail}")
+        return SpoolerRestartFailed("无法重启打印池")
+    return SpoolerRestarted()
+
+
+def format_spooler_restart_status(
+    result: SpoolerRestarted | SpoolerRestartFailed,
+) -> str:
+    """Status-line copy for a Spooler restart attempt."""
+    if isinstance(result, SpoolerRestartFailed):
+        return result.reason
+    return "已重启打印池"
+
+
+def purge_spooler_printer(printer: str | None) -> bool:
+    """Purge all jobs on ``printer``. Return False when the call is refused."""
+    try:
+        name = brand_printer_name(printer)
+        if name is None:
+            name = brand_printer_name(_win32_default_printer())
+        if name is None:
+            return False
+        return _win32_purge_printer(name)
+    except Exception:
+        return False
+
+
+def _cancel_and_delete_job(printer: str | None, job_id: int) -> bool:
+    """Cancel then delete one job. Return True when both calls run without raise."""
+    try:
+        name = brand_printer_name(printer)
+        if name is None:
+            name = brand_printer_name(_win32_default_printer())
+        if name is None:
+            return False
+        return _win32_cancel_and_delete_job(name, job_id)
+    except Exception:
+        return False
+
+
 def _win32_enum_jobs(name: str) -> tuple[SpoolerJob, ...]:
     import win32print
 
@@ -267,3 +408,35 @@ def _win32_delete_job(name: str, job_id: int) -> bool:
     finally:
         win32print.ClosePrinter(handle)
     return True
+
+
+def _win32_cancel_and_delete_job(name: str, job_id: int) -> bool:
+    import win32print
+
+    handle = win32print.OpenPrinter(name)
+    try:
+        for control in (win32print.JOB_CONTROL_CANCEL, win32print.JOB_CONTROL_DELETE):
+            try:
+                win32print.SetJob(handle, job_id, 0, None, control)
+            except Exception:
+                pass
+    finally:
+        win32print.ClosePrinter(handle)
+    return True
+
+
+def _win32_purge_printer(name: str) -> bool:
+    import win32print
+
+    handle = win32print.OpenPrinter(name)
+    try:
+        win32print.SetPrinter(handle, 0, None, win32print.PRINTER_CONTROL_PURGE)
+    finally:
+        win32print.ClosePrinter(handle)
+    return True
+
+
+def _win32_restart_spooler() -> None:
+    import win32serviceutil
+
+    win32serviceutil.RestartService("Spooler")

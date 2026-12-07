@@ -32,7 +32,14 @@ from paperflick.core.batch import (
 )
 from paperflick.core.batch.drop_intake import classify_dropped_paths, parse_dnd_files_payload
 from paperflick.core.batch.gate import SpoolerProbe
-from paperflick.core.printers import list_installed_printers, selected_printer_for_persist
+from paperflick.core.printers import (
+    clear_spooler_jobs,
+    format_spooler_clear_status,
+    format_spooler_restart_status,
+    list_installed_printers,
+    restart_print_spooler,
+    selected_printer_for_persist,
+)
 from paperflick.core.settings import Settings, coerce_interval_seconds, load, save
 from paperflick.core.submit import (
     DeviceFactory,
@@ -182,6 +189,14 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
             variable=self._wait_var,
             command=self._persist,
         ).pack(anchor="w", pady=4)
+        queue_row = ctk.CTkFrame(self._prefs, fg_color="transparent")
+        queue_row.pack(fill="x", pady=(0, 4))
+        ctk.CTkButton(
+            queue_row, text="清空打印队列", width=120, command=self._on_clear_spooler
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            queue_row, text="重启打印池", width=110, command=self._on_restart_spooler
+        ).pack(side="left")
 
         self._dry_var = ctk.BooleanVar(value=self._settings.dry_run)
         ctk.CTkCheckBox(
@@ -234,8 +249,14 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
             side="left", padx=(0, 6)
         )
         ctk.CTkButton(self._batch_bar, text="停止", width=80, command=self._on_stop).pack(
-            side="left"
+            side="left", padx=(0, 6)
         )
+        ctk.CTkButton(
+            self._batch_bar, text="清空打印队列", width=110, command=self._on_clear_spooler
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            self._batch_bar, text="重启打印池", width=100, command=self._on_restart_spooler
+        ).pack(side="left")
 
         self._wire_drop_targets(drop_area, list_toolbar, self._fail_toolbar, self._item_list)
 
@@ -629,6 +650,33 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
 
     def _on_stop(self) -> None:
         self._session.apply(StopBatch())
+
+    def _on_clear_spooler(self) -> None:
+        """Cancel every job on the selected (or default) printer. Not a Spooler restart."""
+        self._persist()
+        printer = self._selected_printer_for_persist()
+        label = printer or "系统默认打印机"
+        if not messagebox.askyesno(
+            "清空打印队列",
+            f"将取消「{label}」上的全部打印作业（含卡住的任务）。\n"
+            "不会重启 Windows 打印池服务。是否继续？",
+            parent=self,
+        ):
+            return
+        result = clear_spooler_jobs(printer)
+        self._apply_status(format_spooler_clear_status(result))
+
+    def _on_restart_spooler(self) -> None:
+        """Restart the Windows Print Spooler after confirm. Affects every local printer."""
+        if not messagebox.askyesno(
+            "重启打印池",
+            "将重启 Windows 打印池服务，并取消本机所有打印机上的作业。\n"
+            "可能需要管理员权限。是否继续？",
+            parent=self,
+        ):
+            return
+        result = restart_print_spooler()
+        self._apply_status(format_spooler_restart_status(result))
 
     def _on_batch_event(self, event: BatchEvent) -> None:
         self._bind_list(self._session.snapshot())
