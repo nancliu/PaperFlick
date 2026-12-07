@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from job_outcome_fakes import AutoCompleteJobs
 from paperflick.core.batch import (
     AddPaths,
     BatchPhase,
@@ -27,7 +28,6 @@ from paperflick.core.submit import (
     SubmitRequest,
     SubmitScript,
 )
-from job_outcome_fakes import AutoCompleteJobs
 
 
 def _prefs(*, dry_run: bool = True, interval: float = 1.0) -> BatchPrefs:

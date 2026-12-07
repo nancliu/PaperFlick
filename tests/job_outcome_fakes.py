@@ -50,6 +50,6 @@ class AutoCompleteJobs:
 
 def settle_live_outcome(clock: object, rounds: int = 2) -> None:
     """Advance the manual clock through one Job Outcome appear/leave cycle."""
-    advance = getattr(clock, "advance")
+    advance = clock.advance
     for _ in range(rounds):
         assert advance()

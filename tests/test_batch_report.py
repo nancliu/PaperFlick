@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from job_outcome_fakes import AutoCompleteJobs
 from paperflick.core.batch import (
     AddPaths,
     BatchPhase,
@@ -15,7 +16,6 @@ from paperflick.core.batch import (
 from paperflick.core.batch.ledger import RunLedger
 from paperflick.core.printers import ProbeFailed, SpoolerCount
 from paperflick.core.submit import DryRunSubmit, SubmitFailed, SubmitScript
-from job_outcome_fakes import AutoCompleteJobs
 
 
 def _prefs(

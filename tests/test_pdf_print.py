@@ -12,6 +12,7 @@ import pytest
 from PIL import Image
 from pypdf import PdfWriter
 
+from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
 from paperflick.core.batch import (
     AddPaths,
     ApplyScope,
@@ -35,7 +36,6 @@ from paperflick.core.submit import (
     run_sumatra_process,
 )
 from paperflick.core.submit.pdf_sumatra import PdfSumatraSubmit
-from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
 
 
 class _Page:

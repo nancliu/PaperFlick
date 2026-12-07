@@ -11,6 +11,7 @@ import pytest
 from PIL import Image, ImageOps, ImageWin
 from pypdf import PdfWriter
 
+from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
 from paperflick.core.batch import (
     AddPaths,
     BatchPhase,
@@ -36,7 +37,7 @@ from paperflick.core.submit.image_win import (
     _open_printer_dc,
 )
 from paperflick.core.submit.pdf_sumatra import PdfSumatraSubmit
-from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
+
 
 def _prefs(
     *,

@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 from pypdf import PdfWriter
 
+from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
 from paperflick.core.batch import (
     AddPaths,
     ApplyScope,
@@ -36,7 +37,6 @@ from paperflick.core.submit import (
     SubmitResult,
     choose_submit_port,
 )
-from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
 from paperflick.core.submit.docx_print import (
     DOCX_ENGINE_ORDER,
     DocxJob,
