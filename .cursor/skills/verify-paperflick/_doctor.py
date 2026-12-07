@@ -6,7 +6,7 @@ from paperflick.core.settings import Settings, load
 
 settings = Settings()
 assert settings.interval_seconds == 2.0
-assert settings.wait_for_empty_queue is False
+assert settings.wait_for_empty_queue is True
 assert settings.dry_run is False
 _ = load()
 print(settings)

@@ -12,7 +12,7 @@ from paperflick.core.printers import brand_printer_name
 @dataclass
 class Settings:
     interval_seconds: float = 2.0
-    wait_for_empty_queue: bool = False
+    wait_for_empty_queue: bool = True
     dry_run: bool = False
     selected_printer: str | None = None
 

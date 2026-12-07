@@ -5,12 +5,16 @@
 ## Language
 
 **Print Item（打印项）**：
-列表中的一行：一个待打文件，带类型、方向覆盖与状态（等待 / 打印中 / 成功 / 失败等）。
-_Avoid_: Job, Document, File（单独指路径时除外）
+列表中的一行：一个待打文件，带类型、方向覆盖与状态（等待 / 打印中 / 成功 / 失败等）。真实打印下「成功」表示对应 Print Job 已在 Spooler 侧正常结束且未见错误；不表示纸张已取走或内容无瑕疵。Dry Run 下「成功」表示若提交会 handoff 成功。
+_Avoid_: Job, Document, File（单独指路径时除外）；把「成功」理解成引擎已接受、或物理出纸完成
 
 **Print Job（打印作业）**：
 一次提交给 Windows Print Spooler（或等价引擎）的出纸请求；一个打印项成功时通常对应至少一个作业。
 _Avoid_: Print Item, Task
+
+**Job Outcome（作业结果）**：
+真实打印中，对已 handoff 的 Print Job 在 Spooler（及打印机状态）上观察到的终态：正常结束或失败（含超时）。观察期间打印项保持「打印中」，成功/失败在终态出现后才落下。不是 Dry Run 概念；不是「等队列清空」门闸本身。
+_Avoid_: SubmitOk（实现名）, handoff, 打印完成（口语易当成出纸）
 
 **Batch（批次）**：
 用户一次「开始」所覆盖的、按序处理的一组打印项；失败不中断整批。

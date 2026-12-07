@@ -15,6 +15,7 @@ from paperflick.core.batch import (
 from paperflick.core.batch.ledger import RunLedger
 from paperflick.core.printers import ProbeFailed, SpoolerCount
 from paperflick.core.submit import DryRunSubmit, SubmitFailed, SubmitScript
+from job_outcome_fakes import AutoCompleteJobs
 
 
 def _prefs(
@@ -155,13 +156,21 @@ def test_queue_hold_releases_only_when_the_printer_is_empty(tmp_path: Path) -> N
         seen.append(printer)
         return next(depths)
 
-    session = BatchSession(submit_factory=lambda _prefs: DryRunSubmit(), spooler=probe)
+    session = BatchSession(
+        submit_factory=lambda _prefs: DryRunSubmit(),
+        spooler=probe,
+        list_jobs=AutoCompleteJobs(),
+        printer_status=lambda _p: 0,
+    )
     reports = _reports(session)
     clock = session.manual_clock
     assert clock is not None
     session.apply(AddPaths([_touch(tmp_path / "a.pdf"), _touch(tmp_path / "b.png")]))
     session.apply(StartBatch(_prefs(dry_run=False, wait=True, printer="HP Laser")))
     assert seen == []
+    assert session.snapshot().items[0].status is ItemStatus.PRINTING
+    assert clock.advance()
+    assert clock.advance()
     assert session.snapshot().items[0].status is ItemStatus.SUCCESS
     assert session.snapshot().items[1].status is ItemStatus.WAITING
 
@@ -176,6 +185,9 @@ def test_queue_hold_releases_only_when_the_printer_is_empty(tmp_path: Path) -> N
     assert clock.advance()
     assert session.snapshot().items[1].status is ItemStatus.WAITING
     assert clock.advance()
+    assert session.snapshot().items[1].status is ItemStatus.PRINTING
+    assert clock.advance()
+    assert clock.advance()
     done = session.snapshot()
     assert done.phase is BatchPhase.IDLE
     assert done.success_count == 2
@@ -188,12 +200,23 @@ def test_wait_off_does_not_probe(tmp_path: Path) -> None:
     def probe(_printer: str | None) -> SpoolerCount:
         raise AssertionError("wait off must not read the spooler")
 
-    session = BatchSession(submit_factory=lambda _prefs: DryRunSubmit(), spooler=probe)
+    session = BatchSession(
+        submit_factory=lambda _prefs: DryRunSubmit(),
+        spooler=probe,
+        list_jobs=AutoCompleteJobs(),
+        printer_status=lambda _p: 0,
+    )
     clock = session.manual_clock
     assert clock is not None
     session.apply(AddPaths([_touch(tmp_path / "a.pdf"), _touch(tmp_path / "b.pdf")]))
     session.apply(StartBatch(_prefs(dry_run=False, wait=False, printer="HP Laser")))
+    assert session.snapshot().items[0].status is ItemStatus.PRINTING
+    assert clock.advance()
+    assert clock.advance()
     assert session.snapshot().success_count == 1
+    assert clock.advance()
+    assert session.snapshot().items[1].status is ItemStatus.PRINTING
+    assert clock.advance()
     assert clock.advance()
     assert session.snapshot().success_count == 2
     assert session.snapshot().phase is BatchPhase.IDLE

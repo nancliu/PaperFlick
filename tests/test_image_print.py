@@ -36,7 +36,7 @@ from paperflick.core.submit.image_win import (
     _open_printer_dc,
 )
 from paperflick.core.submit.pdf_sumatra import PdfSumatraSubmit
-
+from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
 
 def _prefs(
     *,
@@ -385,13 +385,16 @@ def test_image_batch_records_failures_and_continues(tmp_path: Path) -> None:
             run=run,
             devices=_factory(opened),
             docx=_DocxStub(),
-        )
+        ),
+        list_jobs=AutoCompleteJobs(),
+        printer_status=lambda _p: 0,
     )
     session.apply(AddPaths([wide, bad, docx, pdf, tall]))
     session.apply(StartBatch(_prefs(interval=1.0, printer="HP Laser")))
     clock = session.manual_clock
     assert clock is not None
 
+    settle_live_outcome(clock)
     assert session.snapshot().items[0].status is ItemStatus.SUCCESS
     assert opened[0].facing is Facing.LANDSCAPE
     assert len(argv_log) == 0
@@ -407,11 +410,13 @@ def test_image_batch_records_failures_and_continues(tmp_path: Path) -> None:
     assert "Word" in reason and "OnlyOffice" in reason
 
     assert clock.advance()
+    settle_live_outcome(clock)
     assert len(argv_log) == 1
     assert argv_log[0][argv_log[0].index("-print-settings") + 1] == "landscape"
     assert argv_log[0][argv_log[0].index("-print-to") + 1] == "HP Laser"
 
     assert clock.advance()
+    settle_live_outcome(clock)
     snap = session.snapshot()
     assert snap.phase is BatchPhase.IDLE
     assert snap.success_count == 3

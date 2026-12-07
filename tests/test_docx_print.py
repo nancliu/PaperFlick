@@ -32,6 +32,7 @@ from paperflick.core.submit import (
     SubmitResult,
     choose_submit_port,
 )
+from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
 from paperflick.core.submit.docx_print import (
     DOCX_ENGINE_ORDER,
     DocxJob,
@@ -546,13 +547,19 @@ def test_live_batch_prints_pdf_and_docx_and_continues_after_an_image(tmp_path: P
     def factory(prefs: BatchPrefs) -> PrintSubmitPort:
         return choose_submit_port(prefs, executable=exe, run=run, docx=docx_port)
 
-    session = BatchSession(submit_factory=factory)
+    session = BatchSession(
+        submit_factory=factory,
+        list_jobs=AutoCompleteJobs(),
+        printer_status=lambda _p: 0,
+    )
     session.apply(AddPaths([pdf, docx, image]))
     session.apply(StartBatch(_prefs(printer="HP Laser")))
     clock = session.manual_clock
     assert clock is not None
+    settle_live_outcome(clock)
     assert session.snapshot().items[0].status is ItemStatus.SUCCESS
     assert clock.advance()
+    settle_live_outcome(clock)
     assert session.snapshot().items[1].status is ItemStatus.SUCCESS
     assert clock.advance()
     snap = session.snapshot()
@@ -585,6 +592,8 @@ def test_both_failures_do_not_stop_the_next_docx(tmp_path: Path) -> None:
     docx_port = DocxSubmit((("Word", word), ("OnlyOffice", onlyoffice)))
     session = BatchSession(
         submit_factory=lambda _prefs: choose_submit_port(_prefs, docx=docx_port),
+        list_jobs=AutoCompleteJobs(),
+        printer_status=lambda _p: 0,
     )
     session.apply(AddPaths([first, second]))
     session.apply(StartBatch(_prefs()))
@@ -594,6 +603,7 @@ def test_both_failures_do_not_stop_the_next_docx(tmp_path: Path) -> None:
     assert "Word" in (session.snapshot().items[0].failure_reason or "")
     assert "OnlyOffice" in (session.snapshot().items[0].failure_reason or "")
     assert clock.advance()
+    settle_live_outcome(clock)
     snap = session.snapshot()
     assert snap.phase is BatchPhase.IDLE
     assert snap.items[0].status is ItemStatus.FAILED

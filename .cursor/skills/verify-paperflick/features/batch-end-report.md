@@ -37,5 +37,5 @@ Proof.
 - Stop leaves the status line empty of `本批完成`. Leftover rows stay waiting.
 - The first file does not wait for an empty queue. Later files do, and only when Dry Run is off.
 - A queue that never returns to 0 holds until **停止**. There is no separate timeout field.
-- `SubmitOk` is still handoff. The finish line can appear while the last job is still in the spooler.
+- Live success follows Job Outcome (Spooler finish without error), not engine handoff alone. Dry Run still treats handoff as success. The finish line counts this Start's outcomes; with wait-for-empty-queue off, the last job may still be leaving the spooler when the line appears only after outcome settles.
 - These files are accepted by suffix. This run does not start SumatraPDF, Word, or a Windows printer. Real print of each kind stays in the PDF, image, and DOCX features.

@@ -32,6 +32,7 @@ from paperflick.core.submit import (
     run_sumatra_process,
 )
 from paperflick.core.submit.pdf_sumatra import PdfSumatraSubmit
+from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
 
 
 def _prefs(
@@ -277,11 +278,16 @@ def test_pdf_batch_respects_interval_orientation_and_continues(tmp_path: Path) -
         argv_log.append(list(argv))
         return subprocess.CompletedProcess(list(argv), 0)
 
-    session = BatchSession(submit_factory=lambda _prefs: PdfSumatraSubmit(exe, run=run))
+    session = BatchSession(
+        submit_factory=lambda _prefs: PdfSumatraSubmit(exe, run=run),
+        list_jobs=AutoCompleteJobs(),
+        printer_status=lambda _p: 0,
+    )
     session.apply(AddPaths([wide, docx, tall]))
     session.apply(StartBatch(_prefs(interval=1.0, printer="HP Laser")))
     clock = session.manual_clock
     assert clock is not None
+    settle_live_outcome(clock)
 
     snap = session.snapshot()
     assert snap.success_count == 1
@@ -298,6 +304,7 @@ def test_pdf_batch_respects_interval_orientation_and_continues(tmp_path: Path) -
     assert len(argv_log) == 1
 
     assert clock.advance()
+    settle_live_outcome(clock)
     snap = session.snapshot()
     assert snap.phase is BatchPhase.IDLE
     assert snap.success_count == 2
@@ -338,13 +345,18 @@ def test_sumatra_failure_does_not_stop_the_next_pdf(tmp_path: Path) -> None:
         return subprocess.CompletedProcess(list(argv), code, stderr=stderr)
 
     exe = _touch(tmp_path / "SumatraPDF.exe")
-    session = BatchSession(submit_factory=lambda _prefs: PdfSumatraSubmit(exe, run=run))
+    session = BatchSession(
+        submit_factory=lambda _prefs: PdfSumatraSubmit(exe, run=run),
+        list_jobs=AutoCompleteJobs(),
+        printer_status=lambda _p: 0,
+    )
     session.apply(AddPaths([_touch(tmp_path / "a.pdf"), _touch(tmp_path / "b.pdf")]))
     session.apply(StartBatch(_prefs()))
     clock = session.manual_clock
     assert clock is not None
     assert session.snapshot().items[0].failure_reason == "SumatraPDF 打印失败：paper jam"
     assert clock.advance()
+    settle_live_outcome(clock)
     snap = session.snapshot()
     assert snap.phase is BatchPhase.IDLE
     assert snap.items[0].status is ItemStatus.FAILED

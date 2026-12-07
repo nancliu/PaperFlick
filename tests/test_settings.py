@@ -19,7 +19,7 @@ def test_defaults_and_round_trip(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("PAPERFLICK_APPDATA", str(tmp_path))
     assert load() == Settings()
     assert load().interval_seconds == 2.0
-    assert load().wait_for_empty_queue is False
+    assert load().wait_for_empty_queue is True
     assert load().dry_run is False
     assert load().selected_printer is None
 

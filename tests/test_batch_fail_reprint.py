@@ -27,6 +27,7 @@ from paperflick.core.submit import (
     SubmitRequest,
     SubmitScript,
 )
+from job_outcome_fakes import AutoCompleteJobs
 
 
 def _prefs(*, dry_run: bool = True, interval: float = 1.0) -> BatchPrefs:
@@ -152,8 +153,20 @@ def test_reprint_failed_resets_and_starts(tmp_path: Path) -> None:
 
 
 def test_reprint_with_dry_run_off_submits(tmp_path: Path) -> None:
-    session = _finish_pair(tmp_path, SubmitScript((SubmitFailed("卡纸"),)))
+    script = SubmitScript((SubmitFailed("卡纸"),))
+    session = BatchSession(
+        submit_factory=lambda _prefs: DryRunSubmit(script),
+        list_jobs=AutoCompleteJobs(),
+        printer_status=lambda _p: 0,
+    )
+    session.apply(AddPaths([_touch(tmp_path / "a.pdf"), _touch(tmp_path / "b.pdf")]))
+    session.apply(StartBatch(_prefs()))
+    clock = session.manual_clock
+    assert clock is not None
+    assert clock.advance()
+    assert session.snapshot().items[0].status is ItemStatus.FAILED
     session.apply(ReprintFailed(StartBatch(_prefs(dry_run=False))))
+    assert clock.drain() >= 1
     snap = session.snapshot()
     assert snap.phase is BatchPhase.IDLE
     assert snap.dry_run is False

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from paperflick.core.job_outcome import SpoolerJob
+
 
 def brand_printer_name(raw: object) -> str | None:
     """Parse an external or persisted value into a printer name, or None."""
@@ -166,3 +168,102 @@ def _win32_read_jobs(name: str) -> int:
     if isinstance(jobs, bool) or not isinstance(jobs, int):
         raise TypeError("cJobs is not an int")
     return jobs
+
+
+def list_spooler_jobs(
+    printer: str | None,
+    *,
+    read_jobs: Callable[[str], Sequence[SpoolerJob]] | None = None,
+    default_printer: Callable[[], str] | None = None,
+) -> tuple[SpoolerJob, ...] | ProbeFailed:
+    """Return Spooler jobs for ``printer``. Blank name uses the default printer."""
+    reader = read_jobs if read_jobs is not None else _win32_enum_jobs
+    default = default_printer if default_printer is not None else _win32_default_printer
+    try:
+        name = brand_printer_name(printer)
+        if name is None:
+            name = brand_printer_name(default())
+        if name is None:
+            return ProbeFailed(_UNREADABLE)
+        rows = tuple(reader(name))
+    except Exception:
+        return ProbeFailed(_UNREADABLE)
+    return rows
+
+
+def read_printer_status(
+    printer: str | None,
+    *,
+    read_status: Callable[[str], int] | None = None,
+    default_printer: Callable[[], str] | None = None,
+) -> int | ProbeFailed:
+    """Return win32 printer status bits, or ProbeFailed when unreadable."""
+    reader = read_status if read_status is not None else _win32_printer_status
+    default = default_printer if default_printer is not None else _win32_default_printer
+    try:
+        name = brand_printer_name(printer)
+        if name is None:
+            name = brand_printer_name(default())
+        if name is None:
+            return ProbeFailed(_UNREADABLE)
+        status = reader(name)
+    except Exception:
+        return ProbeFailed(_UNREADABLE)
+    if isinstance(status, bool) or not isinstance(status, int) or status < 0:
+        return ProbeFailed(_UNREADABLE)
+    return status
+
+
+def delete_spooler_job(printer: str | None, job_id: int) -> bool:
+    """Delete one Spooler job. Return False when the printer or job cannot be cleared."""
+    try:
+        name = brand_printer_name(printer)
+        if name is None:
+            name = brand_printer_name(_win32_default_printer())
+        if name is None:
+            return False
+        return _win32_delete_job(name, job_id)
+    except Exception:
+        return False
+
+
+def _win32_enum_jobs(name: str) -> tuple[SpoolerJob, ...]:
+    import win32print
+
+    handle = win32print.OpenPrinter(name)
+    try:
+        raw_jobs = win32print.EnumJobs(handle, 0, -1, 1)
+    finally:
+        win32print.ClosePrinter(handle)
+    rows: list[SpoolerJob] = []
+    for raw in raw_jobs or ():
+        job_id = int(raw.get("JobId", 0))
+        document = str(raw.get("pDocument") or "")
+        status = int(raw.get("Status") or 0)
+        if job_id <= 0:
+            continue
+        rows.append(SpoolerJob(job_id=job_id, document=document, status=status))
+    return tuple(rows)
+
+
+def _win32_printer_status(name: str) -> int:
+    import win32print
+
+    handle = win32print.OpenPrinter(name)
+    try:
+        info = win32print.GetPrinter(handle, 2)
+        status = info["Status"]
+    finally:
+        win32print.ClosePrinter(handle)
+    return int(status)
+
+
+def _win32_delete_job(name: str, job_id: int) -> bool:
+    import win32print
+
+    handle = win32print.OpenPrinter(name)
+    try:
+        win32print.SetJob(handle, job_id, 0, None, win32print.JOB_CONTROL_DELETE)
+    finally:
+        win32print.ClosePrinter(handle)
+    return True

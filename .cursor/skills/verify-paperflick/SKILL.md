@@ -32,7 +32,7 @@ Read-only health check before driving (script file; do not use `python -c` under
 mamba run -n paperflick python .cursor\skills\verify-paperflick\_doctor.py
 ```
 
-Require: import succeeds; `Settings()` defaults are `interval_seconds=2.0`, `wait_for_empty_queue=False`, `dry_run=False`. If `PAPERFLICK_APPDATA` is set, `load()` must read/write only under that directory.
+Require: import succeeds; `Settings()` defaults are `interval_seconds=2.0`, `wait_for_empty_queue=True`, `dry_run=False`. If `PAPERFLICK_APPDATA` is set, `load()` must read/write only under that directory.
 
 Refuse to drive a PaperFlick window the agent did not start in this run (shared user AppData session risk).
 
