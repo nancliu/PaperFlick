@@ -4,9 +4,9 @@ A failed Print Item stays in the list with a reason. The Batch continues. Dry Ru
 
 ## What the user does
 
-- Press **重新打印失败项** while the Batch is idle and Dry Run is on. Every failed row returns to waiting and the Batch starts. Reprint does not depend on a selection.
-- Press **清除已成功** to drop successful rows. Failed, waiting, and printing rows stay.
-- **移除全部失败** asks, then drops every failed row. That action is proved with list preview, not with this reprint path.
+- Press **重打失败** while the Batch is idle and Dry Run is on. Every failed row returns to waiting and the Batch starts. Reprint does not depend on a selection.
+- Press **清除成功** to drop successful rows. Failed, waiting, and printing rows stay.
+- **移除失败** asks, then drops every failed row. That action is proved with list preview, not with this reprint path.
 
 ## How to drive it
 

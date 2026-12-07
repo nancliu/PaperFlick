@@ -111,9 +111,9 @@ def _prove_disclosure(app: MainWindow, lines: list[str]) -> None:
     app.update_idletasks()
     assert app._prefs.winfo_ismapped()
     assert app._settings_toggle.cget("text") == "设置 ▴"
-    assert "发送间隔（秒）" in _texts(app._prefs)
-    assert "等待打印队列清空后再发下一份" in _texts(app._prefs)
-    assert "清空打印队列" in _texts(app._prefs)
+    assert "间隔（秒）" in _texts(app._prefs)
+    assert "队列清空后再发下一份" in _texts(app._prefs)
+    assert "清空队列" in _texts(app._prefs)
     assert "重启打印池" in _texts(app._prefs)
     app._settings_toggle.invoke()
     app.update_idletasks()

@@ -95,6 +95,51 @@ def _port_factory(
     return factory
 
 
+# Okabe–Ito-aligned action colors (light, dark). Match list status hues.
+_BTN_PRIMARY = {
+    "fg_color": ("#0072B2", "#0072B2"),
+    "hover_color": ("#005A8C", "#56B4E9"),
+    "text_color": ("#FFFFFF", "#FFFFFF"),
+}
+_BTN_SECONDARY = {
+    "fg_color": ("gray90", "gray25"),
+    "hover_color": ("gray80", "gray35"),
+    "text_color": ("gray10", "gray90"),
+}
+_BTN_STOP = {
+    "fg_color": ("#D55E00", "#D55E00"),
+    "hover_color": ("#B34D00", "#FF7A1A"),
+    "text_color": ("#FFFFFF", "#FFFFFF"),
+}
+_BTN_SUCCESS = {
+    "fg_color": ("#E6F5F0", "#1A3D33"),
+    "hover_color": ("#CDECE1", "#245547"),
+    "text_color": ("#009E73", "#2ECC9A"),
+}
+_BTN_WARN = {
+    "fg_color": ("#FFF0E6", "#3D2A1A"),
+    "hover_color": ("#FFE0CC", "#4D3520"),
+    "text_color": ("#D55E00", "#FF7A1A"),
+}
+_BTN_DANGER = {
+    "fg_color": ("#F5E8E8", "#3D1A1A"),
+    "hover_color": ("#ECD6D6", "#4D2222"),
+    "text_color": ("#A33B3B", "#E07070"),
+}
+
+
+def _action_button(
+    master: ctk.CTkFrame | ctk.CTk,
+    text: str,
+    command: Callable[[], None],
+    *,
+    width: int,
+    style: dict[str, tuple[str, str] | str],
+) -> ctk.CTkButton:
+    """One toolbar button with a shared semantic style."""
+    return ctk.CTkButton(master, text=text, width=width, command=command, **style)
+
+
 class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
     def __init__(
         self,
@@ -110,8 +155,9 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
         super().__init__()
         self.TkdndVersion = TkinterDnD.require(self)
         self.title("PaperFlick")
-        self.geometry("780x640")
-        self.minsize(640, 500)
+        # Wide enough for run controls (left) + Spooler tools (right) beside the sidebar.
+        self.geometry("920x700")
+        self.minsize(880, 580)
 
         self._settings = settings if settings is not None else load()
         if submit_script is not None:
@@ -147,18 +193,18 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
         apply_window_icon(self)
 
         body = ctk.CTkFrame(self, fg_color="transparent")
-        body.pack(fill="both", expand=True, padx=12, pady=12)
+        body.pack(fill="both", expand=True, padx=10, pady=10)
         body.grid_columnconfigure(0, weight=1)
         body.grid_rowconfigure(0, weight=1)
         root = self._build_printer_split(body)
 
         title_row = ctk.CTkFrame(root, fg_color="transparent")
-        title_row.pack(fill="x", pady=(0, 12))
+        title_row.pack(fill="x", pady=(0, 8))
         self._settings_toggle = ctk.CTkButton(
             title_row,
             text="设置 ▾",
-            width=88,
-            height=32,
+            width=72,
+            height=28,
             border_width=1,
             fg_color=("gray90", "gray25"),
             hover_color=("gray80", "gray35"),
@@ -173,10 +219,10 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
         self._prefs = ctk.CTkFrame(root, fg_color="transparent")
 
         interval_row = ctk.CTkFrame(self._prefs, fg_color="transparent")
-        interval_row.pack(fill="x", pady=4)
-        ctk.CTkLabel(interval_row, text="发送间隔（秒）").pack(side="left")
+        interval_row.pack(fill="x", pady=2)
+        ctk.CTkLabel(interval_row, text="间隔（秒）").pack(side="left")
         self._interval_var = ctk.StringVar(value=str(self._settings.interval_seconds))
-        self._interval_entry = ctk.CTkEntry(interval_row, textvariable=self._interval_var, width=80)
+        self._interval_entry = ctk.CTkEntry(interval_row, textvariable=self._interval_var, width=72)
         self._interval_entry.pack(side="right")
         self._interval_entry.bind("<KeyRelease>", self._on_interval_typed)
         self._interval_entry.bind("<FocusOut>", self._on_interval_commit)
@@ -185,17 +231,25 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
         self._wait_var = ctk.BooleanVar(value=self._settings.wait_for_empty_queue)
         ctk.CTkCheckBox(
             self._prefs,
-            text="等待打印队列清空后再发下一份",
+            text="队列清空后再发下一份",
             variable=self._wait_var,
             command=self._persist,
-        ).pack(anchor="w", pady=4)
+        ).pack(anchor="w", pady=2)
         queue_row = ctk.CTkFrame(self._prefs, fg_color="transparent")
-        queue_row.pack(fill="x", pady=(0, 4))
-        ctk.CTkButton(
-            queue_row, text="清空打印队列", width=120, command=self._on_clear_spooler
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            queue_row, text="重启打印池", width=110, command=self._on_restart_spooler
+        queue_row.pack(fill="x", pady=(0, 2))
+        _action_button(
+            queue_row,
+            "清空队列",
+            self._on_clear_spooler,
+            width=88,
+            style=_BTN_WARN,
+        ).pack(side="left", padx=(0, 4))
+        _action_button(
+            queue_row,
+            "重启打印池",
+            self._on_restart_spooler,
+            width=96,
+            style=_BTN_DANGER,
         ).pack(side="left")
 
         self._dry_var = ctk.BooleanVar(value=self._settings.dry_run)
@@ -204,58 +258,89 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
             text=DRILL_UI_LABEL,
             variable=self._dry_var,
             command=self._persist,
-        ).pack(anchor="w", pady=4)
+        ).pack(anchor="w", pady=2)
 
         self._drop_area = ctk.CTkFrame(root, fg_color="transparent")
         self._drop_area.pack(fill="both", expand=True)
         drop_area = self._drop_area
 
         list_toolbar = ctk.CTkFrame(drop_area, fg_color="transparent")
-        list_toolbar.pack(fill="x", pady=(8, 4))
-        ctk.CTkButton(list_toolbar, text="添加文件", width=90, command=self._on_add_files).pack(
-            side="left", padx=(0, 6)
-        )
-        ctk.CTkButton(list_toolbar, text="添加文件夹", width=90, command=self._on_add_folder).pack(
-            side="left", padx=(0, 6)
-        )
+        list_toolbar.pack(fill="x", pady=(4, 2))
+        _action_button(
+            list_toolbar, "加文件", self._on_add_files, width=72, style=_BTN_SECONDARY
+        ).pack(side="left", padx=(0, 4))
+        _action_button(
+            list_toolbar, "加文件夹", self._on_add_folder, width=80, style=_BTN_SECONDARY
+        ).pack(side="left")
 
         self._item_list = ItemListPanel(
             drop_area,
             on_preview=self._on_preview_item,
             on_remove=self._on_remove_item,
         )
-        self._item_list.pack(fill="both", expand=True, pady=4)
+        self._item_list.pack(fill="both", expand=True, pady=2)
 
+        # List cleanup: success actions left, failure actions right of a gap.
         self._fail_toolbar = ctk.CTkFrame(root, fg_color="transparent")
-        ctk.CTkButton(
-            self._fail_toolbar, text="移除全部失败", width=120, command=self._on_remove_all_failed
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            self._fail_toolbar, text="重新打印失败项", width=130, command=self._on_reprint_failed
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            self._fail_toolbar, text="清除已成功", width=110, command=self._on_clear_succeeded
-        ).pack(side="left")
+        self._cleanup_group = ctk.CTkFrame(self._fail_toolbar, fg_color="transparent")
+        self._clear_succeeded_btn = _action_button(
+            self._cleanup_group,
+            "清除成功",
+            self._on_clear_succeeded,
+            width=88,
+            style=_BTN_SUCCESS,
+        )
+        self._clear_succeeded_btn.pack(side="left")
+        self._fail_group = ctk.CTkFrame(self._fail_toolbar, fg_color="transparent")
+        self._reprint_failed_btn = _action_button(
+            self._fail_group,
+            "重打失败",
+            self._on_reprint_failed,
+            width=88,
+            style=_BTN_WARN,
+        )
+        self._reprint_failed_btn.pack(side="left", padx=(0, 4))
+        self._remove_failed_btn = _action_button(
+            self._fail_group,
+            "移除失败",
+            self._on_remove_all_failed,
+            width=88,
+            style=_BTN_DANGER,
+        )
+        self._remove_failed_btn.pack(side="left")
 
+        # Batch run (left) vs Spooler maintenance (right).
         self._batch_bar = ctk.CTkFrame(root, fg_color="transparent")
-        self._batch_bar.pack(fill="x", pady=(8, 4))
-        ctk.CTkButton(self._batch_bar, text="开始", width=80, command=self._on_start).pack(
-            side="left", padx=(0, 6)
+        self._batch_bar.pack(fill="x", pady=(6, 2))
+        run_group = ctk.CTkFrame(self._batch_bar, fg_color="transparent")
+        run_group.pack(side="left")
+        _action_button(run_group, "开始", self._on_start, width=80, style=_BTN_PRIMARY).pack(
+            side="left", padx=(0, 4)
         )
-        ctk.CTkButton(self._batch_bar, text="暂停", width=80, command=self._on_pause).pack(
-            side="left", padx=(0, 6)
+        _action_button(run_group, "暂停", self._on_pause, width=64, style=_BTN_SECONDARY).pack(
+            side="left", padx=(0, 4)
         )
-        ctk.CTkButton(self._batch_bar, text="继续", width=80, command=self._on_resume).pack(
-            side="left", padx=(0, 6)
+        _action_button(run_group, "继续", self._on_resume, width=64, style=_BTN_SECONDARY).pack(
+            side="left", padx=(0, 4)
         )
-        ctk.CTkButton(self._batch_bar, text="停止", width=80, command=self._on_stop).pack(
-            side="left", padx=(0, 6)
+        _action_button(run_group, "停止", self._on_stop, width=64, style=_BTN_STOP).pack(
+            side="left"
         )
-        ctk.CTkButton(
-            self._batch_bar, text="清空打印队列", width=110, command=self._on_clear_spooler
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            self._batch_bar, text="重启打印池", width=100, command=self._on_restart_spooler
+        spool_group = ctk.CTkFrame(self._batch_bar, fg_color="transparent")
+        spool_group.pack(side="right")
+        _action_button(
+            spool_group,
+            "清空队列",
+            self._on_clear_spooler,
+            width=88,
+            style=_BTN_WARN,
+        ).pack(side="left", padx=(0, 4))
+        _action_button(
+            spool_group,
+            "重启打印池",
+            self._on_restart_spooler,
+            width=96,
+            style=_BTN_DANGER,
         ).pack(side="left")
 
         self._wire_drop_targets(drop_area, list_toolbar, self._fail_toolbar, self._item_list)
@@ -372,7 +457,7 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
         return int(round(physical / self._window_scaling()))
 
     def _layout_window_width(self) -> int:
-        """Return the window width in geometry pixels, the same space as 780×640."""
+        """Return the window width in geometry pixels, the same space as 920×700."""
         width = int(self.winfo_width())
         if width > 1:
             return max(1, self._logical_px(width))
@@ -517,16 +602,31 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
             return
         self._about = AboutWindow(self)
 
-    def _sync_fail_toolbar(self, failed_count: int) -> None:
-        """Show failure actions only when a row has failed.
+    def _sync_fail_toolbar(self, failed_count: int, success_count: int) -> None:
+        """Show list cleanup groups when any row succeeded or failed.
 
-        The bar sits under the list and above Start / Pause / Resume / Stop.
+        清除成功 sits in the left group when there is a SUCCESS row. Failure
+        actions sit in the right group when a row has failed. The bar sits under
+        the list and above the batch run bar.
         """
+        show_bar = failed_count > 0 or success_count > 0
         mapped = bool(self._fail_toolbar.winfo_ismapped())
-        if failed_count > 0 and not mapped:
-            self._fail_toolbar.pack(fill="x", pady=(4, 4), before=self._batch_bar)
-        elif failed_count <= 0 and mapped:
+        if show_bar and not mapped:
+            self._fail_toolbar.pack(fill="x", pady=(2, 2), before=self._batch_bar)
+        elif not show_bar and mapped:
             self._fail_toolbar.pack_forget()
+            return
+        if not show_bar:
+            return
+        self._cleanup_group.pack_forget()
+        self._fail_group.pack_forget()
+        if success_count > 0:
+            self._cleanup_group.pack(
+                side="left",
+                padx=(0, 10) if failed_count > 0 else 0,
+            )
+        if failed_count > 0:
+            self._fail_group.pack(side="left")
 
     def _apply_status(self, message: str) -> None:
         """Show ``message``, adding the Dry Run idle hint or batch prefix."""
@@ -578,8 +678,8 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
         if not failed:
             return
         if not messagebox.askyesno(
-            "移除全部失败",
-            "将从列表中移除全部失败的打印项。是否继续？",
+            "移除失败",
+            "将从列表中移除全部失败项。是否继续？",
             parent=self,
         ):
             return
@@ -692,7 +792,7 @@ class MainWindow(ctk.CTk, TkinterDnD.DnDWrapper):
                 f"状态 {snapshot.phase.value}"
             )
         )
-        self._sync_fail_toolbar(snapshot.failed_count)
+        self._sync_fail_toolbar(snapshot.failed_count, snapshot.success_count)
         self._refresh_status()
 
     def _on_printer_selected(self, name: str) -> None:

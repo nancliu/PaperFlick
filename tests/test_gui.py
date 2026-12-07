@@ -148,11 +148,11 @@ def test_main_window_boot_printer_and_interval_persist(
     assert all("Dry Run" not in text for text in _texts(app))
 
     width, height = (int(part) for part in app.geometry().split("+", 1)[0].split("x"))
-    assert width >= 780
-    assert height >= 640
+    assert width >= 920
+    assert height >= 700
     # CTk.minsize is setter-only; logical floors live on the scaling attrs.
-    assert app._min_width >= 640
-    assert app._min_height >= 500
+    assert app._min_width >= 880
+    assert app._min_height >= 580
     assert app._settings.interval_seconds == 2.0
     assert app._printer_sidebar.selected_name() == "Mock Printer B"
     assert session_sidebar_preferred_px() is None
@@ -160,7 +160,7 @@ def test_main_window_boot_printer_and_interval_persist(
     interval_label = next(
         node
         for node in _walk_widgets(app)
-        if isinstance(node, ctk.CTkLabel) and str(node.cget("text")) == "发送间隔（秒）"
+        if isinstance(node, ctk.CTkLabel) and str(node.cget("text")) == "间隔（秒）"
     )
     assert not interval_label.winfo_ismapped()
     app._settings_toggle.invoke()
@@ -274,26 +274,38 @@ def test_main_window_boot_printer_and_interval_persist(
     assert snap.items[0].failure_reason == "卡纸"
     assert any("卡纸" in text for text in _row_labels(app))
     button_texts = _collect_button_texts(app)
-    assert "移除全部失败" in button_texts
+    assert "移除失败" in button_texts
+    assert "清除成功" in button_texts
     assert "移除所选" not in button_texts
     assert "预览" not in button_texts
     assert "只勾选失败项" not in button_texts
+    assert app._remove_failed_btn.winfo_ismapped()
+    assert app._reprint_failed_btn.winfo_ismapped()
+    assert app._clear_succeeded_btn.winfo_ismapped()
     assert _row_remove_count(app) == len(snap.items)
     assert not _contains_checkbox(app._item_list)
 
     app._on_clear_succeeded()
+    app.update()
     cleared = app._session.snapshot()
     assert cleared.success_count == 0
     assert cleared.failed_count == 1
     assert [item.path.name for item in cleared.items] == ["bad.pdf"]
+    assert app._fail_toolbar.winfo_ismapped()
+    assert not app._clear_succeeded_btn.winfo_ismapped()
+    assert app._remove_failed_btn.winfo_ismapped()
 
     app._on_reprint_failed()
     _wait_batch_finished(app)
+    app.update()
     reprinted = app._session.snapshot()
     assert reprinted.failed_count == 0
     assert reprinted.success_count == 1
     assert app._status_label.cget("text") == "本批完成：成功 1、失败 0"
-    assert not app._fail_toolbar.winfo_ismapped()
+    assert app._fail_toolbar.winfo_ismapped()
+    assert app._clear_succeeded_btn.winfo_ismapped()
+    assert not app._remove_failed_btn.winfo_ismapped()
+    assert not app._reprint_failed_btn.winfo_ismapped()
     assert reprinted.items[0].failure_reason is None
 
     app._status_label.configure(text="keep")

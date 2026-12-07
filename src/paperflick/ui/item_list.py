@@ -27,6 +27,8 @@ _FACING_LABEL = {
     Facing.PORTRAIT: "纵向",
 }
 
+_EMPTY_LIST_COPY = "暂无打印项\n拖入文件或文件夹，或点上方按钮添加"
+
 # Okabe–Ito-inspired semantic text colors; Waiting gray tuned per appearance.
 _STATUS_COLOR_LIGHT = {
     ItemStatus.WAITING: "#6C6C6C",
@@ -98,8 +100,14 @@ class ItemListPanel(ctk.CTkFrame):
         self._scroll = ctk.CTkScrollableFrame(self, height=180)
         self._scroll.pack(fill="both", expand=True)
 
-        self._empty = ctk.CTkLabel(self._scroll, text="尚未添加打印项", anchor="w")
-        self._empty.pack(fill="x", padx=4, pady=8)
+        self._empty = ctk.CTkLabel(
+            self._scroll,
+            text=_EMPTY_LIST_COPY,
+            anchor="w",
+            justify="left",
+            text_color="gray",
+        )
+        self._empty.pack(fill="x", padx=4, pady=6)
 
     def bind_snapshot(self, snapshot: BatchSnapshot) -> None:
         """Rebuild rows from a BatchSnapshot."""
@@ -107,8 +115,14 @@ class ItemListPanel(ctk.CTkFrame):
             child.destroy()
 
         if not snapshot.items:
-            self._empty = ctk.CTkLabel(self._scroll, text="尚未添加打印项", anchor="w")
-            self._empty.pack(fill="x", padx=4, pady=8)
+            self._empty = ctk.CTkLabel(
+                self._scroll,
+                text=_EMPTY_LIST_COPY,
+                anchor="w",
+                justify="left",
+                text_color="gray",
+            )
+            self._empty.pack(fill="x", padx=4, pady=6)
             return
 
         appearance = ctk.get_appearance_mode()

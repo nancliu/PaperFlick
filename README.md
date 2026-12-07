@@ -18,13 +18,24 @@
 
 ## 功能概览
 
-- **打印项列表**：添加文件 / 文件夹，或拖入主内容区；单击行打开预览，行内移除；支持 PDF、DOCX/DOC、常见图片后缀
+- **打印项列表**：加文件 / 加文件夹，或拖入主内容区（空列表有拖拽提示）；单击行打开预览，行内移除；支持 PDF、DOCX/DOC、常见图片后缀
 - **打印机**：可拖拽加宽的侧边栏；悬停看全名；系统默认项带「（默认）」；无已存选择时回落系统默认打印机
-- **方向**：添加时按首页几何推断朝向；预览窗可对单项 / 同类型 / 全部应用横向、纵向或打印机默认
-- **预览缩略图**：先出预览窗再绘缩略图；图片（Pillow）、PDF（pymupdf）、DOCX（Windows Shell 缩略图；失败则文字回退）
-- **批次**：间隔串行；演练（Dry Run）不送真实打印机；Live 时 PDF→SumatraPDF，图片→Pillow/Windows，DOCX→Word 再 OnlyOffice
-- **失败与重打**：失败原因可见（状态着色）；失败数 > 0 时显示重新打印失败项、清除已成功、移除全部失败
-- **设置**：默认折叠的「设置」区（间隔秒数、等队列空、演练）；状态栏右侧版本可点开关于；写入 `%APPDATA%\PaperFlick\settings.json`（可用 `PAPERFLICK_APPDATA` 覆盖）
+- **方向**：添加时按首页几何推断朝向；预览窗可对单项 / 同类型 / 全部应用横向、纵向或打印机默认；Live 下解析后的 Facing 经 Win32 DEVMODE 交给驱动（PDF 亦然；「打印机」默认仍可走 Sumatra）
+- **预览缩略图**：先出预览窗再绘缩略图；图片（Pillow）、PDF（pymupdf）、DOCX（Windows Shell 缩略图；失败则文字回退）；预览叠显纸向
+- **批次**：间隔串行；演练（Dry Run）不送真实打印机；Live 成功以 Spooler **作业结果**为准（非仅 handoff）；新安装默认可「队列清空后再发下一份」
+- **失败与清理**：失败原因可见（状态着色）；有成功项时显示「清除成功」，有失败项时显示「重打失败 / 移除失败」
+- **队列维护**：底栏右侧可「清空队列」「重启打印池」（设置区也有），用于解开卡住的门闸；与列表「清除成功」不同
+- **设置**：默认折叠的「设置」区（间隔、队列门闸、演练）；状态栏右侧版本可点开关于；写入 `%APPDATA%\PaperFlick\settings.json`（可用 `PAPERFLICK_APPDATA` 覆盖）
+
+## 安装（Windows）
+
+从 [GitHub Releases](https://github.com/nancliu/PaperFlick/releases) 下载 `PaperFlick-Setup-*.exe` 安装。安装包**不内嵌**下列本机软件，Live 打印按格式需要：
+
+| 能力 | 依赖 |
+|---|---|
+| PDF | SumatraPDF（「打印机」默认方向时）；解析 Facing 时走应用内 DEVMODE |
+| DOCX | Microsoft Word，可选 OnlyOffice 回退 |
+| 打印机队列 | Windows 打印池（Spooler） |
 
 ## 运行（开发）
 
@@ -38,8 +49,6 @@ python -m paperflick
 ```
 
 若环境已存在，用 `mamba env update -f environment.yml --prune` 同步依赖后，再 `pip install -e .`。
-
-Live 打印额外依赖本机软件（按格式）：SumatraPDF、Microsoft Word，以及可选的 OnlyOffice（DOCX 回退）。
 
 ## 检查
 
@@ -66,4 +75,4 @@ pre-commit install
 
 ## 状态
 
-个人向 v1 主路径已落地（列表单击预览、打印机侧栏、演练 / Live 多格式提交、失败重打、设置分层与关于）。后续以 GitHub Issues 为准。
+个人向 v1 主路径已落地（列表单击预览、打印机侧栏、演练 / Live 多格式提交、作业结果判定、失败重打、队列维护、设置分层与关于）。后续以 GitHub Issues 为准。

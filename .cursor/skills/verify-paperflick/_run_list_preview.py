@@ -239,12 +239,12 @@ def main() -> None:
         app._persist()
 
         button_texts = _button_texts(app)
-        assert "添加文件" in button_texts
-        assert "移除全部失败" in button_texts
+        assert "加文件" in button_texts
+        assert "移除失败" in button_texts
         assert "移除所选" not in button_texts
         assert "预览" not in button_texts
         assert "只勾选失败项" not in button_texts
-        assert not _toolbar_button(app, "移除全部失败").winfo_ismapped()
+        assert not _toolbar_button(app, "移除失败").winfo_ismapped()
         assert not any(isinstance(node, ctk.CTkCheckBox) for node in _walk(app._item_list))
 
         app._session.apply(AddPaths([alpha, beta]))
@@ -341,7 +341,7 @@ def main() -> None:
         assert failed
         decisions.append(False)
         app.update()
-        failed_button = _toolbar_button(app, "移除全部失败")
+        failed_button = _toolbar_button(app, "移除失败")
         start = _toolbar_button(app, "开始")
         assert failed_button.winfo_ismapped()
         list_bottom = app._item_list.winfo_rooty() + app._item_list.winfo_height()
@@ -349,18 +349,18 @@ def main() -> None:
         assert failed_button.winfo_rooty() < start.winfo_rooty()
         _click_button(failed_button)
         app.update_idletasks()
-        assert asks == ["移除全部失败"]
+        assert asks == ["移除失败"]
         assert "gone.pdf" in _names(app)
         decisions.append(True)
-        _click_button(_toolbar_button(app, "移除全部失败"))
+        _click_button(_toolbar_button(app, "移除失败"))
         app.update_idletasks()
         assert "gone.pdf" not in _names(app)
         assert "keep.png" in _names(app)
         assert "a.png" in _names(app)
         asks_before = len(asks)
-        _click_button(_toolbar_button(app, "移除全部失败"))
+        _click_button(_toolbar_button(app, "移除失败"))
         assert len(asks) == asks_before
-        lines.append("移除全部失败 confirms; empty failure list does not")
+        lines.append("移除失败 confirms; empty failure list does not")
 
         for name in list(_names(app)):
             app.update_idletasks()
