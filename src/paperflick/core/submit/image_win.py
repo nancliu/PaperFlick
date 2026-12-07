@@ -40,6 +40,9 @@ class PageDevice(Protocol):
     def begin(self, title: str, facing: Facing | None) -> tuple[int, int, int, int]:
         """Start the page. ``facing`` None leaves the printer direction unchanged."""
 
+    def next_page(self) -> tuple[int, int, int, int]:
+        """End the current page and start the next. Same printable area shape."""
+
     def blit(self, image: Image.Image, box: tuple[int, int, int, int]) -> None:
         """Draw ``image`` into ``box`` as left, top, right, bottom."""
 
@@ -108,6 +111,31 @@ def paint_sheet(
     area = device.begin(title, facing)
     try:
         device.blit(sheet, fit_box((sheet.width, sheet.height), area))
+    except Exception:
+        device.abort()
+        raise
+    else:
+        device.finish()
+
+
+def paint_sheets(
+    sheets: list[Image.Image],
+    title: str,
+    facing: Facing | None,
+    device: PageDevice,
+) -> None:
+    """Fit each RGB sheet on its own page in one spooler job.
+
+    Abort the job when any page fails. ``sheets`` must not be empty.
+    """
+    if not sheets:
+        raise ValueError("sheets must not be empty")
+    area = device.begin(title, facing)
+    try:
+        for index, sheet in enumerate(sheets):
+            if index > 0:
+                area = device.next_page()
+            device.blit(sheet, fit_box((sheet.width, sheet.height), area))
     except Exception:
         device.abort()
         raise
@@ -266,8 +294,9 @@ def _open_printer_dc(printer: str, facing: Facing | None) -> _OpenDc:
     hdc = None
     try:
         mode = _job_devmode(handle, printer, _orientation_code(facing))
-        info = win32print.GetPrinter(handle, 2)
-        hdc = win32gui.CreateDC(info["pPrintProcessor"], printer, mode)
+        # WINSPOOL is the print-driver port. CreateDC with the print processor
+        # name often ignores orientation on Brother and similar drivers.
+        hdc = win32gui.CreateDC("WINSPOOL", printer, mode)
         area = _printable_area(hdc)
     except Exception:
         if hdc is not None:
@@ -287,12 +316,13 @@ def _close_printer_dc(opened: _OpenDc) -> None:
 
 
 class WinSpoolPage:
-    """One Windows print job for a single image page."""
+    """One Windows print job for one or more pages."""
 
     def __init__(self, printer: str) -> None:
         self._printer = printer
         self._handle: object | None = None
         self._hdc: object | None = None
+        self._area: tuple[int, int, int, int] | None = None
         self._started = False
 
     def begin(self, title: str, facing: Facing | None) -> tuple[int, int, int, int]:
@@ -302,6 +332,7 @@ class WinSpoolPage:
         opened = _open_printer_dc(self._printer, facing)
         self._handle = opened.handle
         self._hdc = opened.hdc
+        self._area = opened.area
         try:
             win32print.StartDoc(self._hdc, (title, None, None, 0))
             self._started = True
@@ -310,6 +341,16 @@ class WinSpoolPage:
             self._release(abort=True)
             raise
         return opened.area
+
+    def next_page(self) -> tuple[int, int, int, int]:
+        """End the current page and start another. Requires an open page."""
+        import win32print
+
+        if self._hdc is None or self._area is None or not self._started:
+            raise RuntimeError("page is not open")
+        win32print.EndPage(self._hdc)
+        win32print.StartPage(self._hdc)
+        return self._area
 
     def blit(self, image: Image.Image, box: tuple[int, int, int, int]) -> None:
         """Draw ``image`` through Pillow's Windows bitmap."""
@@ -337,6 +378,7 @@ class WinSpoolPage:
         started = self._started
         self._hdc = None
         self._handle = None
+        self._area = None
         self._started = False
         try:
             if hdc is not None and started:

@@ -1,4 +1,4 @@
-"""PDF Print Jobs via a SumatraPDF silent-print command."""
+"""PDF Print Jobs via Win32 DEVMODE or SumatraPDF silent print."""
 
 from __future__ import annotations
 
@@ -9,8 +9,18 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from PIL import Image
+
 from paperflick.core.batch.formats import DocKind
 from paperflick.core.batch.types import Facing, resolve_facing
+from paperflick.core.submit.image_win import (
+    DeviceFactory,
+    PrinterNotFound,
+    paint_sheets,
+    resolve_printer_name,
+    win_spool_device,
+    windows_default_printer,
+)
 from paperflick.core.submit.port import (
     REASON_UNSUPPORTED,
     SubmitFailed,
@@ -24,13 +34,19 @@ REASON_SUMATRA_MISSING = "未找到 SumatraPDF"
 REASON_SUMATRA_FAILED = "SumatraPDF 打印失败"
 REASON_SUMATRA_TIMEOUT = "SumatraPDF 打印超时"
 REASON_SUMATRA_LAUNCH = "无法启动 SumatraPDF"
+REASON_PDF_OPEN = "无法打开 PDF"
+REASON_PDF_FAILED = "PDF 打印失败"
+REASON_NO_PRINTER = "未找到打印机"
 
 SUMATRA_TIMEOUT_SECONDS = 120
 _ENV_SUMATRA = "PAPERFLICK_SUMATRA"
 _DETAIL_LIMIT = 120
+# ~150 DPI on a 72-point PDF page. Keeps raster jobs sharp enough for A4.
+_PDF_RENDER_SCALE = 150 / 72
 
 SumatraRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 Which = Callable[[str], str | None]
+PdfPageRenderer = Callable[[Path], list[Image.Image]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +67,9 @@ def sumatra_argv(job: SumatraJob) -> list[str]:
     """Return the SumatraPDF argument vector for one silent print.
 
     ``portrait`` and ``landscape`` are Sumatra print-settings tokens. Omitting
-    both leaves the printer's current default direction unchanged.
+    both leaves the printer's current default direction unchanged. PaperFlick
+    only uses this path when Facing is left to the printer; forced directions
+    go through Win32 DEVMODE instead.
     """
     argv = [str(job.executable)]
     printer = job.printer.strip() if job.printer else ""
@@ -137,20 +155,87 @@ def run_sumatra_process(argv: Sequence[str]) -> subprocess.CompletedProcess[str]
     )
 
 
-class PdfSumatraSubmit:
-    """Submit a PDF Print Item with SumatraPDF. Any other kind fails the item."""
+def render_pdf_sheets(path: Path) -> list[Image.Image]:
+    """Rasterize every PDF page to RGB. Raises when the file cannot be read."""
+    import fitz
 
-    def __init__(self, executable: Path | None, *, run: SumatraRunner | None = None) -> None:
+    document = fitz.open(path)
+    try:
+        if document.page_count < 1:
+            raise ValueError("PDF has no pages")
+        matrix = fitz.Matrix(_PDF_RENDER_SCALE, _PDF_RENDER_SCALE)
+        sheets: list[Image.Image] = []
+        for page in document:
+            pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+            sheets.append(
+                Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+            )
+        return sheets
+    finally:
+        document.close()
+
+
+class PdfSumatraSubmit:
+    """Submit a PDF Print Item.
+
+    A resolved Facing (Auto / 横向 / 纵向) prints through Win32 DEVMODE so the
+    driver receives paper orientation. PrinterDefault still uses SumatraPDF
+    silent print without a print-settings token.
+    """
+
+    def __init__(
+        self,
+        executable: Path | None,
+        *,
+        run: SumatraRunner | None = None,
+        devices: DeviceFactory | None = None,
+        default_printer: Callable[[], str] | None = None,
+        render_pages: PdfPageRenderer | None = None,
+    ) -> None:
         self._executable = executable
         self._run = run_sumatra_process if run is None else run
+        self._devices = win_spool_device if devices is None else devices
+        self._default_printer = (
+            windows_default_printer if default_printer is None else default_printer
+        )
+        self._render_pages = render_pdf_sheets if render_pages is None else render_pages
 
     def submit(self, request: SubmitRequest) -> SubmitResult:
-        """Preflight, then one silent print. A missing engine fails this item only."""
+        """Preflight, then one print. A missing engine fails this item only."""
         failed = preflight(request)
         if failed is not None:
             return failed
         if request.item.kind is not DocKind.PDF:
             return SubmitFailed(REASON_UNSUPPORTED)
+        facing = resolve_facing(request.item.orientation, request.item.shape)
+        if facing is not None:
+            return self._submit_spooler(request, facing)
+        return self._submit_sumatra(request, facing)
+
+    def _submit_spooler(self, request: SubmitRequest, facing: Facing) -> SubmitResult:
+        """Rasterize the PDF and print with a DEVMODE orientation."""
+        try:
+            sheets = self._render_pages(request.item.path)
+        except Exception as exc:
+            return SubmitFailed(_with_detail(REASON_PDF_OPEN, str(exc)))
+        try:
+            printer = resolve_printer_name(request.printer, self._default_printer)
+            paint_sheets(
+                sheets,
+                request.item.path.name,
+                facing,
+                self._devices(printer),
+            )
+        except Exception as exc:
+            return _spooler_reason(exc)
+        return SubmitOk()
+
+    def _submit_sumatra(
+        self,
+        request: SubmitRequest,
+        facing: Facing | None,
+    ) -> SubmitResult:
+        """Silent-print when Facing is left to the printer."""
         executable = self._executable
         if executable is None or not executable.is_file():
             return SubmitFailed(REASON_SUMATRA_MISSING)
@@ -158,7 +243,7 @@ class PdfSumatraSubmit:
             executable=executable,
             document=request.item.path,
             printer=request.printer,
-            facing=resolve_facing(request.item.orientation, request.item.shape),
+            facing=facing,
         )
         try:
             completed = self._run(sumatra_argv(job))
@@ -167,6 +252,15 @@ class PdfSumatraSubmit:
         except OSError as exc:
             return _launch_failure(exc)
         return _from_run(completed)
+
+
+def _spooler_reason(exc: BaseException) -> SubmitFailed:
+    """Map a spooler or paint failure onto a row reason."""
+    if isinstance(exc, PrinterNotFound):
+        if exc.name:
+            return SubmitFailed(_with_detail(REASON_NO_PRINTER, exc.name))
+        return SubmitFailed(REASON_NO_PRINTER)
+    return SubmitFailed(_with_detail(REASON_PDF_FAILED, str(exc)))
 
 
 def _from_run(completed: subprocess.CompletedProcess[str]) -> SubmitResult:
@@ -186,6 +280,14 @@ def _clip(text: str | bytes | None) -> str:
     if isinstance(text, bytes):
         text = text.decode("utf-8", errors="replace")
     return " ".join(text.split())[:_DETAIL_LIMIT]
+
+
+def _with_detail(reason: str, detail: str) -> str:
+    """Append a clipped detail when the detail is non-empty."""
+    clipped = _clip(detail)
+    if clipped:
+        return f"{reason}：{clipped}"
+    return reason
 
 
 def _launch_failure(exc: OSError) -> SubmitFailed:

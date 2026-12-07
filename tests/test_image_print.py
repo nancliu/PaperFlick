@@ -94,6 +94,9 @@ class _Page:
         self.opened.append(self)
         return (0, 0, 1000, 1000)
 
+    def next_page(self) -> tuple[int, int, int, int]:
+        return (0, 0, 1000, 1000)
+
     def blit(self, image: Image.Image, box: tuple[int, int, int, int]) -> None:
         self.box = box
         self.mode = image.mode
@@ -248,6 +251,9 @@ def test_page_open_failure_names_the_printer(tmp_path: Path) -> None:
     class _Broken:
         def begin(self, title: str, facing: Facing | None) -> tuple[int, int, int, int]:
             raise PrinterNotFound("HP Laser")
+
+        def next_page(self) -> tuple[int, int, int, int]:
+            raise AssertionError("next_page")
 
         def blit(self, image: Image.Image, box: tuple[int, int, int, int]) -> None:
             raise AssertionError("blit")
@@ -411,9 +417,10 @@ def test_image_batch_records_failures_and_continues(tmp_path: Path) -> None:
 
     assert clock.advance()
     settle_live_outcome(clock)
-    assert len(argv_log) == 1
-    assert argv_log[0][argv_log[0].index("-print-settings") + 1] == "landscape"
-    assert argv_log[0][argv_log[0].index("-print-to") + 1] == "HP Laser"
+    assert len(argv_log) == 0
+    assert len(opened) == 2
+    assert opened[1].facing is Facing.LANDSCAPE
+    assert opened[1].title == "page.pdf"
 
     assert clock.advance()
     settle_live_outcome(clock)
@@ -422,8 +429,8 @@ def test_image_batch_records_failures_and_continues(tmp_path: Path) -> None:
     assert snap.success_count == 3
     assert snap.failed_count == 2
     assert snap.items[4].status is ItemStatus.SUCCESS
-    assert opened[1].facing is Facing.PORTRAIT
-    assert opened[1].title == "tall.png"
+    assert opened[2].facing is Facing.PORTRAIT
+    assert opened[2].title == "tall.png"
 
 
 def test_sumatra_port_still_rejects_an_image(tmp_path: Path) -> None:

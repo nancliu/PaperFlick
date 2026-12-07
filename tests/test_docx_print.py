@@ -5,19 +5,23 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from PIL import Image
+from pypdf import PdfWriter
 
 from paperflick.core.batch import (
     AddPaths,
+    ApplyScope,
     BatchPhase,
     BatchPrefs,
     BatchSession,
     ItemStatus,
     Orientation,
+    SetOrientation,
     StartBatch,
 )
 from paperflick.core.batch.formats import DocKind, Probe
@@ -44,6 +48,42 @@ from paperflick.core.submit.docx_print import (
     word_engine,
     x2t_params_xml,
 )
+
+
+class _SpoolPage:
+    """Capture facing for one converted-PDF spooler job."""
+
+    def __init__(self, printer: str, opened: list[_SpoolPage]) -> None:
+        self.printer = printer
+        self.opened = opened
+        self.facing: Facing | None = None
+        self.title = ""
+        self.finished = False
+
+    def begin(self, title: str, facing: Facing | None) -> tuple[int, int, int, int]:
+        self.title = title
+        self.facing = facing
+        self.opened.append(self)
+        return (0, 0, 1000, 1000)
+
+    def next_page(self) -> tuple[int, int, int, int]:
+        return (0, 0, 1000, 1000)
+
+    def blit(self, image: Image.Image, box: tuple[int, int, int, int]) -> None:
+        return None
+
+    def finish(self) -> None:
+        self.finished = True
+
+    def abort(self) -> None:
+        return None
+
+
+def _spool_factory(opened: list[_SpoolPage]) -> Callable[[str], _SpoolPage]:
+    def devices(printer: str) -> _SpoolPage:
+        return _SpoolPage(printer, opened)
+
+    return devices
 
 
 def _prefs(
@@ -188,7 +228,7 @@ def test_build_tries_word_before_onlyoffice(
 
         return run
 
-    def onlyoffice(_x2t: object, *, sumatra: object, run_sumatra: object) -> object:
+    def onlyoffice(_x2t: object, **_kwargs: object) -> object:
         def run(_job: DocxJob) -> SubmitResult:
             seen.append("OnlyOffice")
             return SubmitOk()
@@ -404,14 +444,15 @@ def test_x2t_xml_requests_pdf(tmp_path: Path) -> None:
     assert "<m_sFontDir>" in xml
 
 
-def test_onlyoffice_converts_then_prints_with_sumatra(tmp_path: Path) -> None:
-    """A Word miss uses x2t, then Sumatra's landscape token, and names OnlyOffice."""
+def test_onlyoffice_converts_then_prints_with_devmode(tmp_path: Path) -> None:
+    """A Word miss uses x2t, then Win32 DEVMODE for a forced Facing."""
     document = _touch(tmp_path / "wide.docx")
     x2t = _touch(tmp_path / "converter" / "x2t.exe")
     fonts = tmp_path / "fonts"
     fonts.mkdir()
     exe = _touch(tmp_path / "SumatraPDF.exe")
     sumatra_argv: list[list[str]] = []
+    opened: list[_SpoolPage] = []
 
     def convert(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
         params = Path(argv[1])
@@ -419,22 +460,30 @@ def test_onlyoffice_converts_then_prints_with_sumatra(tmp_path: Path) -> None:
         assert "<m_nFormatTo>513</m_nFormatTo>" in text
         assert str(fonts) in text
         target = text.split("<m_sFileTo>")[1].split("</m_sFileTo>")[0]
-        Path(target).write_bytes(b"%PDF")
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=100)
+        with Path(target).open("wb") as handle:
+            writer.write(handle)
         return subprocess.CompletedProcess(list(argv), 0)
 
     def print_pdf(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
         sumatra_argv.append(list(argv))
         return subprocess.CompletedProcess(list(argv), 0)
 
-    engine = onlyoffice_engine(x2t, sumatra=exe, run_convert=convert, run_sumatra=print_pdf)
+    engine = onlyoffice_engine(
+        x2t,
+        sumatra=exe,
+        run_convert=convert,
+        run_sumatra=print_pdf,
+        devices=_spool_factory(opened),
+    )
     result = engine(DocxJob(document=document, printer="HP Laser", facing=Facing.LANDSCAPE))
     assert isinstance(result, SubmitOk)
-    assert len(sumatra_argv) == 1
-    argv = sumatra_argv[0]
-    assert argv[argv.index("-print-to") + 1] == "HP Laser"
-    assert argv[argv.index("-print-settings") + 1] == "landscape"
-    assert "-silent" in argv
-    assert argv[-1].endswith("out.pdf")
+    assert sumatra_argv == []
+    assert len(opened) == 1
+    assert opened[0].printer == "HP Laser"
+    assert opened[0].facing is Facing.LANDSCAPE
+    assert opened[0].finished is True
 
 
 def test_missing_x2t_does_not_convert(tmp_path: Path) -> None:
@@ -553,6 +602,13 @@ def test_live_batch_prints_pdf_and_docx_and_continues_after_an_image(tmp_path: P
         printer_status=lambda _p: 0,
     )
     session.apply(AddPaths([pdf, docx, image]))
+    session.apply(
+        SetOrientation(
+            anchor=session.snapshot().items[0].id,
+            orientation=Orientation.PRINTER_DEFAULT,
+            scope=ApplyScope.THIS,
+        )
+    )
     session.apply(StartBatch(_prefs(printer="HP Laser")))
     clock = session.manual_clock
     assert clock is not None

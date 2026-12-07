@@ -24,6 +24,7 @@ from paperflick.core.batch.types import (
     Unread,
     resolve_facing,
 )
+from paperflick.core.submit.image_win import DeviceFactory
 from paperflick.core.submit.pdf_sumatra import PdfSumatraSubmit, SumatraRunner
 from paperflick.core.submit.port import (
     REASON_UNSUPPORTED,
@@ -224,8 +225,9 @@ def onlyoffice_engine(
     sumatra: Path | None = None,
     run_convert: X2tRunner | None = None,
     run_sumatra: SumatraRunner | None = None,
+    devices: DeviceFactory | None = None,
 ) -> DocxEngine:
-    """Convert with x2t, then hand the PDF to the Sumatra submit port.
+    """Convert with x2t, then hand the PDF to the PDF submit port.
 
     Desktop Editors has no silent-print flag. x2t is the headless converter
     that ships beside it. The PDF port is the Print Job that actually spools.
@@ -254,7 +256,9 @@ def onlyoffice_engine(
             if completed.returncode != 0 or not pdf.is_file():
                 detail = _clip(completed.stderr) or _clip(completed.stdout)
                 return SubmitFailed(_with_detail(REASON_ONLYOFFICE_CONVERT, detail))
-            printed = _print_with_sumatra(pdf, job, sumatra, run_sumatra)
+            printed = _print_converted_pdf(
+                pdf, job, sumatra, run_sumatra, devices=devices
+            )
             if isinstance(printed, SubmitFailed):
                 return SubmitFailed(_with_detail(REASON_ONLYOFFICE_PRINT, printed.reason))
             return printed
@@ -265,11 +269,18 @@ def onlyoffice_engine(
 def build_docx_submit(
     sumatra: Path | None,
     run_sumatra: SumatraRunner | None = None,
+    *,
+    devices: DeviceFactory | None = None,
 ) -> DocxSubmit:
     """Word first, then OnlyOffice. Both share the Batch's Sumatra executable."""
     engines = {
         "Word": word_engine(),
-        "OnlyOffice": onlyoffice_engine(find_x2t(), sumatra=sumatra, run_sumatra=run_sumatra),
+        "OnlyOffice": onlyoffice_engine(
+            find_x2t(),
+            sumatra=sumatra,
+            run_sumatra=run_sumatra,
+            devices=devices,
+        ),
     }
     return DocxSubmit(tuple((name, engines[name]) for name in DOCX_ENGINE_ORDER))
 
@@ -320,11 +331,13 @@ def _call_engine(name: str, engine: DocxEngine, job: DocxJob) -> SubmitResult:
     return SubmitFailed(f"{name} 打印失败")
 
 
-def _print_with_sumatra(
+def _print_converted_pdf(
     pdf: Path,
     job: DocxJob,
     sumatra: Path | None,
     run_sumatra: SumatraRunner | None,
+    *,
+    devices: DeviceFactory | None = None,
 ) -> SubmitResult:
     """Spool a converted PDF with the same port PDF Print Items use."""
     item = PrintItem(
@@ -335,10 +348,7 @@ def _print_with_sumatra(
         orientation=_orientation_for_facing(job.facing),
         status=ItemStatus.PRINTING,
     )
-    if run_sumatra is None:
-        port = PdfSumatraSubmit(sumatra)
-    else:
-        port = PdfSumatraSubmit(sumatra, run=run_sumatra)
+    port = PdfSumatraSubmit(sumatra, run=run_sumatra, devices=devices)
     return port.submit(SubmitRequest(item=item, printer=job.printer))
 
 

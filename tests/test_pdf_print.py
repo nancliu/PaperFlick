@@ -1,27 +1,30 @@
-"""PDF Print Items submit through SumatraPDF when Dry Run is off."""
+"""PDF Print Items submit through Win32 DEVMODE or SumatraPDF when Dry Run is off."""
 
 from __future__ import annotations
 
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from pypdf import PdfWriter
 
 from paperflick.core.batch import (
     AddPaths,
+    ApplyScope,
     BatchPhase,
     BatchPrefs,
     BatchSession,
     ItemStatus,
     Orientation,
+    SetOrientation,
     StartBatch,
 )
 from paperflick.core.batch.formats import DocKind, Probe
-from paperflick.core.batch.types import Measured, PrintItem, Unread
+from paperflick.core.batch.types import Facing, Measured, PrintItem, Unread
 from paperflick.core.submit import (
     DryRunSubmit,
     SubmitFailed,
@@ -33,6 +36,50 @@ from paperflick.core.submit import (
 )
 from paperflick.core.submit.pdf_sumatra import PdfSumatraSubmit
 from job_outcome_fakes import AutoCompleteJobs, settle_live_outcome
+
+
+class _Page:
+    """Capture facing for one spooler job."""
+
+    def __init__(self, printer: str, opened: list[_Page]) -> None:
+        self.printer = printer
+        self.opened = opened
+        self.facing: Facing | None = None
+        self.title = ""
+        self.page_count = 0
+        self.finished = False
+        self.aborted = False
+
+    def begin(self, title: str, facing: Facing | None) -> tuple[int, int, int, int]:
+        self.title = title
+        self.facing = facing
+        self.opened.append(self)
+        self.page_count = 1
+        return (0, 0, 1000, 1000)
+
+    def next_page(self) -> tuple[int, int, int, int]:
+        self.page_count += 1
+        return (0, 0, 1000, 1000)
+
+    def blit(self, image: Image.Image, box: tuple[int, int, int, int]) -> None:
+        return None
+
+    def finish(self) -> None:
+        self.finished = True
+
+    def abort(self) -> None:
+        self.aborted = True
+
+
+def _factory(opened: list[_Page]) -> Callable[[str], _Page]:
+    def devices(printer: str) -> _Page:
+        return _Page(printer, opened)
+
+    return devices
+
+
+def _fake_sheets(_path: Path) -> list[Image.Image]:
+    return [Image.new("RGB", (20, 10), (1, 2, 3))]
 
 
 def _prefs(
@@ -75,7 +122,7 @@ def _pdf_item(
     return replace(item, orientation=orientation)
 
 
-def _capture_submit(
+def _capture_sumatra(
     tmp_path: Path,
     item: PrintItem,
     *,
@@ -97,43 +144,76 @@ def _capture_submit(
     return result, seen[0] if seen else None
 
 
+def _capture_spooler(
+    tmp_path: Path,
+    item: PrintItem,
+    *,
+    printer: str | None,
+) -> tuple[SubmitOk | SubmitFailed, list[_Page], list[list[str]]]:
+    exe = tmp_path / "SumatraPDF.exe"
+    exe.write_bytes(b"MZ")
+    opened: list[_Page] = []
+    seen: list[list[str]] = []
+
+    def run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        seen.append(list(argv))
+        return subprocess.CompletedProcess(list(argv), 0)
+
+    result = PdfSumatraSubmit(
+        exe,
+        run=run,
+        devices=_factory(opened),
+        render_pages=_fake_sheets,
+    ).submit(SubmitRequest(item=item, printer=printer))
+    return result, opened, seen
+
+
 @pytest.mark.parametrize(
-    ("orientation", "shape", "token"),
+    ("orientation", "shape", "facing"),
     [
-        (Orientation.AUTO, Measured(200, 100), "landscape"),
-        (Orientation.AUTO, Measured(100, 200), "portrait"),
-        (Orientation.AUTO, Measured(100, 100), "portrait"),
-        (Orientation.AUTO, Unread("unread"), "portrait"),
-        (Orientation.LANDSCAPE, Measured(100, 200), "landscape"),
-        (Orientation.PORTRAIT, Measured(200, 100), "portrait"),
-        (Orientation.PRINTER_DEFAULT, Measured(200, 100), None),
+        (Orientation.AUTO, Measured(200, 100), Facing.LANDSCAPE),
+        (Orientation.AUTO, Measured(100, 200), Facing.PORTRAIT),
+        (Orientation.AUTO, Measured(100, 100), Facing.PORTRAIT),
+        (Orientation.AUTO, Unread("unread"), Facing.PORTRAIT),
+        (Orientation.LANDSCAPE, Measured(100, 200), Facing.LANDSCAPE),
+        (Orientation.PORTRAIT, Measured(200, 100), Facing.PORTRAIT),
     ],
 )
-def test_orientation_is_a_sumatra_print_setting(
+def test_resolved_facing_uses_spooler_devmode(
     tmp_path: Path,
     orientation: Orientation,
     shape: Measured | Unread,
-    token: str | None,
+    facing: Facing,
 ) -> None:
     path = _touch(tmp_path / "page.pdf")
     item = _pdf_item(path, orientation=orientation, shape=shape)
-    result, argv = _capture_submit(tmp_path, item, printer="HP Laser")
+    result, opened, seen = _capture_spooler(tmp_path, item, printer="HP Laser")
+    assert isinstance(result, SubmitOk)
+    assert seen == []
+    assert len(opened) == 1
+    assert opened[0].printer == "HP Laser"
+    assert opened[0].facing is facing
+    assert opened[0].title == "page.pdf"
+    assert opened[0].finished is True
+
+
+def test_printer_default_uses_sumatra_without_print_settings(tmp_path: Path) -> None:
+    path = _touch(tmp_path / "page.pdf")
+    item = _pdf_item(path, orientation=Orientation.PRINTER_DEFAULT, shape=Measured(200, 100))
+    result, argv = _capture_sumatra(tmp_path, item, printer="HP Laser")
     assert isinstance(result, SubmitOk)
     assert argv is not None
     assert argv[0].endswith("SumatraPDF.exe")
     assert argv[argv.index("-print-to") + 1] == "HP Laser"
     assert "-silent" in argv
     assert argv[-1] == str(path)
-    if token is None:
-        assert "-print-settings" not in argv
-    else:
-        assert argv[argv.index("-print-settings") + 1] == token
+    assert "-print-settings" not in argv
 
 
 def test_blank_printer_uses_the_windows_default(tmp_path: Path) -> None:
     path = _touch(tmp_path / "page.pdf")
     item = _pdf_item(path, orientation=Orientation.PRINTER_DEFAULT)
-    _result, argv = _capture_submit(tmp_path, item, printer="  ")
+    _result, argv = _capture_sumatra(tmp_path, item, printer="  ")
     assert argv is not None
     assert "-print-to-default" in argv
     assert "-print-to" not in argv
@@ -142,8 +222,8 @@ def test_blank_printer_uses_the_windows_default(tmp_path: Path) -> None:
 
 def test_missing_sumatra_records_a_reason_and_does_not_spawn(tmp_path: Path) -> None:
     path = _touch(tmp_path / "page.pdf")
-    item = _pdf_item(path)
-    result, argv = _capture_submit(tmp_path, item, printer=None, exe_exists=False)
+    item = _pdf_item(path, orientation=Orientation.PRINTER_DEFAULT)
+    result, argv = _capture_sumatra(tmp_path, item, printer=None, exe_exists=False)
     assert isinstance(result, SubmitFailed)
     assert result.reason == "未找到 SumatraPDF"
     assert argv is None
@@ -163,8 +243,8 @@ def test_missing_sumatra_records_a_reason_and_does_not_spawn(tmp_path: Path) -> 
 
 
 def test_missing_file_fails_before_sumatra(tmp_path: Path) -> None:
-    item = _pdf_item(tmp_path / "gone.pdf")
-    result, argv = _capture_submit(tmp_path, item, printer=None)
+    item = _pdf_item(tmp_path / "gone.pdf", orientation=Orientation.PRINTER_DEFAULT)
+    result, argv = _capture_sumatra(tmp_path, item, printer=None)
     assert isinstance(result, SubmitFailed)
     assert result.reason == "文件不存在"
     assert argv is None
@@ -173,7 +253,7 @@ def test_missing_file_fails_before_sumatra(tmp_path: Path) -> None:
 def test_non_pdf_fails_without_sumatra(tmp_path: Path) -> None:
     path = _touch(tmp_path / "note.docx")
     item = PrintItem.added(path, Probe(DocKind.DOCX, Measured(100, 200)))
-    result, argv = _capture_submit(tmp_path, item, printer=None)
+    result, argv = _capture_sumatra(tmp_path, item, printer=None)
     assert isinstance(result, SubmitFailed)
     assert result.reason == "该格式暂不支持打印"
     assert argv is None
@@ -182,13 +262,12 @@ def test_non_pdf_fails_without_sumatra(tmp_path: Path) -> None:
 def test_sumatra_nonzero_exit_keeps_the_detail(tmp_path: Path) -> None:
     path = _touch(tmp_path / "page.pdf")
     exe = _touch(tmp_path / "SumatraPDF.exe")
+    item = _pdf_item(path, orientation=Orientation.PRINTER_DEFAULT)
 
     def run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(list(argv), 2, stderr="paper jam\ntray")
 
-    result = PdfSumatraSubmit(exe, run=run).submit(
-        SubmitRequest(item=_pdf_item(path), printer=None)
-    )
+    result = PdfSumatraSubmit(exe, run=run).submit(SubmitRequest(item=item, printer=None))
     assert isinstance(result, SubmitFailed)
     assert result.reason == "SumatraPDF 打印失败：paper jam tray"
 
@@ -196,7 +275,7 @@ def test_sumatra_nonzero_exit_keeps_the_detail(tmp_path: Path) -> None:
 def test_sumatra_timeout_and_launch_error_fail_the_item(tmp_path: Path) -> None:
     path = _touch(tmp_path / "page.pdf")
     exe = _touch(tmp_path / "SumatraPDF.exe")
-    item = _pdf_item(path)
+    item = _pdf_item(path, orientation=Orientation.PRINTER_DEFAULT)
 
     def time_out(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(list(argv), 120)
@@ -272,6 +351,7 @@ def test_pdf_batch_respects_interval_orientation_and_continues(tmp_path: Path) -
     tall = _write_pdf(tmp_path / "tall.pdf", 100, 200)
     docx = _touch(tmp_path / "note.docx")
     exe = _touch(tmp_path / "SumatraPDF.exe")
+    opened: list[_Page] = []
     argv_log: list[list[str]] = []
 
     def run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -279,7 +359,12 @@ def test_pdf_batch_respects_interval_orientation_and_continues(tmp_path: Path) -
         return subprocess.CompletedProcess(list(argv), 0)
 
     session = BatchSession(
-        submit_factory=lambda _prefs: PdfSumatraSubmit(exe, run=run),
+        submit_factory=lambda _prefs: PdfSumatraSubmit(
+            exe,
+            run=run,
+            devices=_factory(opened),
+            render_pages=_fake_sheets,
+        ),
         list_jobs=AutoCompleteJobs(),
         printer_status=lambda _p: 0,
     )
@@ -292,16 +377,16 @@ def test_pdf_batch_respects_interval_orientation_and_continues(tmp_path: Path) -
     snap = session.snapshot()
     assert snap.success_count == 1
     assert snap.items[1].status is ItemStatus.WAITING
-    assert len(argv_log) == 1
-    assert argv_log[0][argv_log[0].index("-print-settings") + 1] == "landscape"
-    assert argv_log[0][argv_log[0].index("-print-to") + 1] == "HP Laser"
-    assert "-silent" in argv_log[0]
+    assert argv_log == []
+    assert len(opened) == 1
+    assert opened[0].facing is Facing.LANDSCAPE
+    assert opened[0].printer == "HP Laser"
 
     assert clock.advance()
     snap = session.snapshot()
     assert snap.items[1].status is ItemStatus.FAILED
     assert snap.items[1].failure_reason == "该格式暂不支持打印"
-    assert len(argv_log) == 1
+    assert len(opened) == 1
 
     assert clock.advance()
     settle_live_outcome(clock)
@@ -309,8 +394,9 @@ def test_pdf_batch_respects_interval_orientation_and_continues(tmp_path: Path) -
     assert snap.phase is BatchPhase.IDLE
     assert snap.success_count == 2
     assert snap.failed_count == 1
-    assert argv_log[1][argv_log[1].index("-print-settings") + 1] == "portrait"
-    assert argv_log[1][-1] == str(tall)
+    assert len(opened) == 2
+    assert opened[1].facing is Facing.PORTRAIT
+    assert opened[1].title == "tall.pdf"
 
 
 def test_missing_sumatra_fails_each_pdf_without_stopping(tmp_path: Path) -> None:
@@ -321,7 +407,16 @@ def test_missing_sumatra_fails_each_pdf_without_stopping(tmp_path: Path) -> None
         return subprocess.CompletedProcess(list(argv), 0)
 
     session = BatchSession(submit_factory=lambda _prefs: PdfSumatraSubmit(None, run=run))
-    session.apply(AddPaths([_touch(tmp_path / "a.pdf"), _touch(tmp_path / "b.pdf")]))
+    a = _touch(tmp_path / "a.pdf")
+    b = _touch(tmp_path / "b.pdf")
+    session.apply(AddPaths([a, b]))
+    session.apply(
+        SetOrientation(
+            anchor=session.snapshot().items[0].id,
+            orientation=Orientation.PRINTER_DEFAULT,
+            scope=ApplyScope.ALL,
+        )
+    )
     session.apply(StartBatch(_prefs()))
     clock = session.manual_clock
     assert clock is not None
@@ -351,6 +446,13 @@ def test_sumatra_failure_does_not_stop_the_next_pdf(tmp_path: Path) -> None:
         printer_status=lambda _p: 0,
     )
     session.apply(AddPaths([_touch(tmp_path / "a.pdf"), _touch(tmp_path / "b.pdf")]))
+    session.apply(
+        SetOrientation(
+            anchor=session.snapshot().items[0].id,
+            orientation=Orientation.PRINTER_DEFAULT,
+            scope=ApplyScope.ALL,
+        )
+    )
     session.apply(StartBatch(_prefs()))
     clock = session.manual_clock
     assert clock is not None
